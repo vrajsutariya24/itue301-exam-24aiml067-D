@@ -1,4 +1,8 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
+
+const API_URL = import.meta.env.VITE_API_URL;
 
 const ALLOWED_TIME_SLOTS = [
   '09:00',
@@ -11,12 +15,6 @@ const ALLOWED_TIME_SLOTS = [
   '12:30',
 ];
 
-const SAMPLE_DOCTORS_FOR_PREVIEW = [
-  { _id: 'doc-1', name: 'Dr. Ananya Sharma', specialization: 'General Physician', consultationFee: 500 },
-  { _id: 'doc-2', name: 'Dr. Vikram Mehta', specialization: 'Cardiologist', consultationFee: 800 },
-  { _id: 'doc-3', name: 'Dr. Priya Nair', specialization: 'Dermatologist', consultationFee: 600 },
-];
-
 function BookAppointmentPage() {
   const [doctor, setDoctor] = useState('');
   const [date, setDate] = useState('');
@@ -26,10 +24,13 @@ function BookAppointmentPage() {
   const [doctors, setDoctors] = useState([]);
   const [loadingDoctors, setLoadingDoctors] = useState(true);
   const [fetchError, setFetchError] = useState('');
-  const [usingSampleDoctors, setUsingSampleDoctors] = useState(false);
 
+  const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
-  const [submitMessage, setSubmitMessage] = useState('');
+  const [bookedAppointmentNo, setBookedAppointmentNo] = useState('');
+
+  const { token, logout } = useAuth();
+  const navigate = useNavigate();
 
   useEffect(() => {
     let isMounted = true;
@@ -38,20 +39,19 @@ function BookAppointmentPage() {
       setLoadingDoctors(true);
       setFetchError('');
       try {
-        const response = await fetch('/api/v1/doctors');
+        const response = await fetch(`${API_URL}/api/v1/doctors`);
         if (!response.ok) {
           throw new Error(`Server responded with status ${response.status}`);
         }
         const data = await response.json();
-        const doctorList = Array.isArray(data) ? data : data.doctors || [];
+        const doctorList = Array.isArray(data) ? data : data.doctors || data.data || [];
         if (isMounted) {
           setDoctors(doctorList);
-          setUsingSampleDoctors(false);
         }
       } catch (error) {
         if (isMounted) {
           setFetchError(
-            `Unable to load doctors from GET /api/v1/doctors (${error.message}). The backend server may not be running yet.`
+            `Unable to load doctors from ${API_URL}/api/v1/doctors (${error.message}). Please ensure the backend server is running.`
           );
           setDoctors([]);
         }
@@ -69,12 +69,6 @@ function BookAppointmentPage() {
     };
   }, []);
 
-  const handleLoadSampleDoctors = () => {
-    setDoctors(SAMPLE_DOCTORS_FOR_PREVIEW);
-    setUsingSampleDoctors(true);
-    setFormError('');
-  };
-
   // Derive payable fee directly during rendering (not stored in useState)
   const selectedDoctor = doctors.find((item) => (item._id || item.id) === doctor);
   const payableFee = !selectedDoctor
@@ -83,19 +77,58 @@ function BookAppointmentPage() {
       ? Math.round(selectedDoctor.consultationFee * 0.8)
       : selectedDoctor.consultationFee;
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault();
     setFormError('');
-    setSubmitMessage('');
+    setBookedAppointmentNo('');
 
     if (!doctor || !date || !timeSlot || !visitType) {
       setFormError('Please select a doctor, date, time slot, and visit type.');
       return;
     }
 
-    setSubmitMessage(
-      `Booking validated for ${selectedDoctor?.name || 'selected doctor'} on ${date} at ${timeSlot} (${visitType}, Payable fee: ₹${payableFee}). Booking API submission will be connected in a later task.`
-    );
+    setSubmitting(true);
+
+    try {
+      const response = await fetch(`${API_URL}/api/v1/appointments`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          doctorId: doctor,
+          date,
+          timeSlot,
+          visitType,
+        }),
+      });
+
+      if (response.status === 401) {
+        logout();
+        navigate('/', { replace: true });
+        return;
+      }
+
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(data.message || 'Unable to book appointment. Please try again.');
+      }
+
+      const created = data.appointment || data.data || data;
+      const appointmentNo = created.appointmentNo || data.appointmentNo;
+
+      if (!appointmentNo) {
+        throw new Error('Booking succeeded, but server did not return an appointment number.');
+      }
+
+      setBookedAppointmentNo(appointmentNo);
+    } catch (err) {
+      setFormError(err.message || 'Unable to book appointment. Please try again.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -110,31 +143,13 @@ function BookAppointmentPage() {
       <div className="card">
         {loadingDoctors && (
           <div className="alert alert-info" role="status">
-            Loading doctors from /api/v1/doctors...
+            Loading doctors...
           </div>
         )}
 
         {fetchError && (
           <div className="alert alert-error" role="alert">
-            <div>{fetchError}</div>
-            {!usingSampleDoctors && (
-              <div style={{ marginTop: '0.65rem' }}>
-                <button
-                  type="button"
-                  className="btn btn-outline btn-sm"
-                  onClick={handleLoadSampleDoctors}
-                >
-                  Load Sample Doctors (Task 1 UI Preview)
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-
-        {usingSampleDoctors && (
-          <div className="alert alert-warning" role="note">
-            Showing temporary sample doctors for Task 1 UI testing because the backend is
-            unavailable.
+            {fetchError}
           </div>
         )}
 
@@ -144,9 +159,10 @@ function BookAppointmentPage() {
           </div>
         )}
 
-        {submitMessage && (
+        {bookedAppointmentNo && (
           <div className="alert alert-success" role="status">
-            {submitMessage}
+            Appointment booked successfully! Your appointment number is{' '}
+            <strong>{bookedAppointmentNo}</strong>.
           </div>
         )}
 
@@ -160,7 +176,7 @@ function BookAppointmentPage() {
               className="form-control"
               value={doctor}
               onChange={(e) => setDoctor(e.target.value)}
-              disabled={loadingDoctors || doctors.length === 0}
+              disabled={loadingDoctors || doctors.length === 0 || submitting}
             >
               <option value="">-- Select a doctor --</option>
               {doctors.map((item) => {
@@ -185,6 +201,7 @@ function BookAppointmentPage() {
                 className="form-control"
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
+                disabled={submitting}
               />
             </div>
 
@@ -197,6 +214,7 @@ function BookAppointmentPage() {
                 className="form-control"
                 value={timeSlot}
                 onChange={(e) => setTimeSlot(e.target.value)}
+                disabled={submitting}
               >
                 <option value="">-- Select a time slot --</option>
                 {ALLOWED_TIME_SLOTS.map((slot) => (
@@ -218,6 +236,7 @@ function BookAppointmentPage() {
                   value="in-person"
                   checked={visitType === 'in-person'}
                   onChange={(e) => setVisitType(e.target.value)}
+                  disabled={submitting}
                 />
                 <span>In-Person</span>
               </label>
@@ -229,6 +248,7 @@ function BookAppointmentPage() {
                   value="video"
                   checked={visitType === 'video'}
                   onChange={(e) => setVisitType(e.target.value)}
+                  disabled={submitting}
                 />
                 <span>Video (20% off)</span>
               </label>
@@ -247,8 +267,8 @@ function BookAppointmentPage() {
             <span className="fee-summary-amount">₹{payableFee}</span>
           </div>
 
-          <button type="submit" className="btn btn-primary btn-full">
-            Book Appointment
+          <button type="submit" className="btn btn-primary btn-full" disabled={submitting}>
+            {submitting ? 'Booking Appointment...' : 'Book Appointment'}
           </button>
         </form>
       </div>
