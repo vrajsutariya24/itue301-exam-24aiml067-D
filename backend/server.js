@@ -2,6 +2,7 @@ import cors from 'cors';
 import dotenv from 'dotenv';
 import express from 'express';
 import { connectDB } from './config/db.js';
+import { registerReminderListener } from './listeners/reminderListener.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { requestLogger } from './middleware/requestLogger.js';
 import appointmentRoutes from './routes/appointmentRoutes.js';
@@ -32,6 +33,7 @@ app.use(errorHandler);
 async function startServer() {
   try {
     await connectDB();
+    registerReminderListener();
     app.listen(PORT, () => {
       console.log(`MediSlot backend server running on port ${PORT}`);
     });

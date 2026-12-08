@@ -240,3 +240,48 @@ npm run dev
 ### Richardson Maturity Model
 
 This API reaches **Level 2** of the Richardson Maturity Model because it uses resource-based URLs and standard HTTP verbs/status codes. It does not reach Level 3 because responses do not include hypermedia controls (HATEOAS).
+
+---
+
+## Task 5: Caching, Event-Driven Asynchronous Processing and Scaling Analysis
+
+### In-Memory Caching (`node-cache`)
+
+- **Cache Utility (`backend/utils/cache.js`)**: Configured `NodeCache` with `stdTTL: 60` (60 seconds) and cache key `doctors:all`.
+- **`GET /api/v1/doctors`**:
+  - On cache miss: queries MongoDB, stores result in `doctors:all`, and sets response header `X-Cache: MISS`.
+  - On cache hit: returns cached data without querying MongoDB and sets response header `X-Cache: HIT`.
+  - Failed database queries are never cached.
+- **Cache Invalidation (`PATCH /api/v1/doctors/:id`)**:
+  - After toggling `isAvailable` and saving to MongoDB, deletes `doctors:all` via `cache.del('doctors:all')` so the next `GET /api/v1/doctors` returns `X-Cache: MISS` with fresh availability.
+
+### Response-Time Evidence (Postman)
+
+To measure response times in Postman:
+1. Start the backend (`cd backend; npm start`) with a fresh empty cache.
+2. Send `GET http://localhost:5000/api/v1/doctors` once (`X-Cache: MISS`), wait 60s or invalidate via `PATCH /api/v1/doctors/:id` before Requests 2 and 3 so Requests 1–3 each record a `MISS`.
+3. Immediately send Requests 4, 5, and 6 (`X-Cache: HIT`).
+4. Record the Postman response time (in ms) for each request and compute the averages below.
+
+| Request | Cache Status | Response Time (ms) |
+| --- | --- | --- |
+| 1 | MISS | Pending (measure in Postman) |
+| 2 | MISS | Pending (measure in Postman) |
+| 3 | MISS | Pending (measure in Postman) |
+| 4 | HIT | Pending (measure in Postman) |
+| 5 | HIT | Pending (measure in Postman) |
+| 6 | HIT | Pending (measure in Postman) |
+| Average | MISS | Pending |
+| Average | HIT | Pending |
+
+*Interpretation*: *(Complete after recording Postman values — `HIT` responses are expected to be significantly faster than `MISS` responses because they read from local RAM instead of executing a remote MongoDB Atlas round-trip.)*
+
+### Event-Driven Asynchronous Reminders
+
+- **`backend/events/appointmentEvents.js`**: Exports a shared `AppointmentEventEmitter` instance (`appointmentEvents`) and event name `appointment-booked`.
+- **`backend/listeners/reminderListener.js`**: Registered once in `backend/server.js` via `registerReminderListener()`. Logs `[REMINDER] start` with timestamp, waits 2 seconds asynchronously, and logs `[REMINDER] done` inside a `try/catch` block so listener errors never crash Express.
+- **`POST /api/v1/appointments`**: Emits `appointment-booked` with `{ appointmentNo, doctorName, date, timeSlot }` only after the appointment is saved, returning HTTP `201` immediately without awaiting the 2-second reminder.
+
+### Task 5 – Scaling Analysis
+
+Running MediSlot across 3 stateless instances behind a load balancer breaks local in-memory state: `node-cache` is isolated per process (causing stale/inconsistent doctor lists across instances), so it must be replaced with a shared **Redis** cache and distributed invalidation. Similarly, an in-process `EventEmitter` only notifies listeners in the same Node process, so reminder jobs should be pushed to a shared message broker or queue like **Redis-backed BullMQ** or **RabbitMQ**. When two patients book the same slot on different instances simultaneously, application-level `findOne` checks can race; the existing **MongoDB unique compound partial index** (`{ doctorId, date, timeSlot }`) acts as the atomic final guard, returning duplicate-key errors as HTTP `409`. Overall, stateless backend instances must share external infrastructure (database, cache, and message queue) rather than relying on local process memory.

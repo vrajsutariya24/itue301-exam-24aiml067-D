@@ -1,4 +1,8 @@
 import mongoose from 'mongoose';
+import {
+  APPOINTMENT_BOOKED_EVENT,
+  appointmentEvents,
+} from '../events/appointmentEvents.js';
 import Appointment from '../models/Appointment.js';
 import Doctor from '../models/Doctor.js';
 import User from '../models/User.js';
@@ -76,6 +80,14 @@ export async function bookAppointment(req, res, next) {
     });
 
     await appointment.populate('doctorId', 'name specialization');
+
+    // Emit asynchronous reminder event after appointment is saved (non-blocking)
+    appointmentEvents.emit(APPOINTMENT_BOOKED_EVENT, {
+      appointmentNo: appointment.appointmentNo,
+      doctorName: doctor.name,
+      date: appointment.date,
+      timeSlot: appointment.timeSlot,
+    });
 
     return res.status(201).json({
       success: true,
