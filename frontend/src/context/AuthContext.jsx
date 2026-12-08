@@ -4,6 +4,18 @@ const AUTH_STORAGE_KEY = 'medislot_auth';
 
 const AuthContext = createContext(null);
 
+function isTokenExpired(token) {
+  try {
+    const payloadBase64 = token.split('.')[1];
+    if (!payloadBase64) return true;
+    const payload = JSON.parse(atob(payloadBase64));
+    if (!payload.exp) return false;
+    return payload.exp * 1000 <= Date.now();
+  } catch {
+    return true;
+  }
+}
+
 function loadStoredAuth() {
   try {
     const raw = localStorage.getItem(AUTH_STORAGE_KEY);
@@ -11,12 +23,17 @@ function loadStoredAuth() {
       return { user: null, token: null, role: null };
     }
     const parsed = JSON.parse(raw);
+    if (!parsed.token || isTokenExpired(parsed.token)) {
+      localStorage.removeItem(AUTH_STORAGE_KEY);
+      return { user: null, token: null, role: null };
+    }
     return {
       user: parsed.user || null,
-      token: parsed.token || null,
-      role: parsed.role || null,
+      token: parsed.token,
+      role: parsed.role || parsed.user?.role || null,
     };
   } catch {
+    localStorage.removeItem(AUTH_STORAGE_KEY);
     return { user: null, token: null, role: null };
   }
 }
