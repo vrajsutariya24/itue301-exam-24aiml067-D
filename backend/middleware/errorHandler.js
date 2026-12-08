@@ -28,10 +28,11 @@ export function errorHandler(err, req, res, next) {
 
   // Mongoose validation error
   if (err.name === 'ValidationError') {
-    const firstError = Object.values(err.errors)[0];
+    const validationMessages = Object.values(err.errors).map((e) => e.message);
     return res.status(400).json({
       success: false,
-      message: firstError?.message || 'Validation failed.',
+      message: validationMessages.join('; ') || 'Validation failed.',
+      errors: validationMessages,
     });
   }
 

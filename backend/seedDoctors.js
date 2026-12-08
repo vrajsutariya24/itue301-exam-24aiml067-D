@@ -40,7 +40,7 @@ const SAMPLE_DOCTORS = [
     name: 'Dr. Arjun Desai',
     specialization: 'ENT Specialist',
     consultationFee: 650,
-    isAvailable: true,
+    isAvailable: false,
   },
 ];
 

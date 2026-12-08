@@ -31,28 +31,38 @@ export async function bookAppointment(req, res, next) {
     const { doctorId, date, timeSlot, visitType } = req.body;
 
     const doctor = await Doctor.findById(doctorId);
-    if (!doctor) {
-      return res.status(404).json({
-        success: false,
-        message: 'Selected doctor was not found.',
-      });
-    }
-
-    if (!doctor.isAvailable) {
+    if (!doctor || !doctor.isAvailable) {
       return res.status(400).json({
         success: false,
-        message: 'Selected doctor is currently unavailable for appointments.',
+        message: !doctor
+          ? 'Selected doctor was not found.'
+          : 'Selected doctor is currently unavailable for appointments.',
       });
     }
 
     // Always calculate fee on the backend; never trust client-submitted fees
+    const resolvedVisitType = visitType || 'in-person';
     const fee =
-      visitType === 'video'
+      resolvedVisitType === 'video'
         ? Math.round(doctor.consultationFee * 0.8)
         : doctor.consultationFee;
 
-    // Normalize to UTC midnight so the partial unique index matches calendar dates reliably
+    // Normalize to midnight UTC so the compound index matches calendar dates reliably
     const normalizedDate = new Date(new Date(date).toISOString().slice(0, 10));
+
+    const existingAppointment = await Appointment.findOne({
+      doctorId,
+      date: normalizedDate,
+      timeSlot,
+      status: { $ne: 'cancelled' },
+    });
+
+    if (existingAppointment) {
+      return res.status(409).json({
+        success: false,
+        message: 'This time slot is already booked for the selected doctor and date.',
+      });
+    }
 
     const appointment = await Appointment.create({
       appointmentNo: generateAppointmentNo(),
@@ -60,12 +70,12 @@ export async function bookAppointment(req, res, next) {
       doctorId: doctor._id,
       date: normalizedDate,
       timeSlot,
-      visitType,
+      visitType: resolvedVisitType,
       fee,
       status: 'booked',
     });
 
-    await appointment.populate('doctorId', 'name specialization consultationFee');
+    await appointment.populate('doctorId', 'name specialization');
 
     return res.status(201).json({
       success: true,
@@ -80,8 +90,8 @@ export async function bookAppointment(req, res, next) {
 export async function getMyAppointments(req, res, next) {
   try {
     const appointments = await Appointment.find({ patientId: req.user.id })
-      .populate('doctorId', 'name specialization consultationFee')
-      .sort({ date: -1, timeSlot: 1 });
+      .populate('doctorId', 'name specialization')
+      .sort({ date: -1 });
 
     return res.status(200).json({
       success: true,

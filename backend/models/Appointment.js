@@ -47,7 +47,7 @@ const appointmentSchema = new mongoose.Schema(
         values: ['in-person', 'video'],
         message: 'Visit type must be in-person or video',
       },
-      required: [true, 'Visit type is required'],
+      default: 'in-person',
     },
     fee: {
       type: Number,
